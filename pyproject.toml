@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "meshcore-osmand"
+version = "0.1.0"
+description = "Build daily MeshCore repeater POI maps for OsmAnd"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+
+[project.urls]
+Homepage = "https://g3orgs.github.io/meshcore-osmand/"
+Repository = "https://github.com/g3orgs/meshcore-osmand"
+Issues = "https://github.com/g3orgs/meshcore-osmand/issues"
+
+[project.scripts]
+meshcore-osmand = "meshcore_osmand.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]

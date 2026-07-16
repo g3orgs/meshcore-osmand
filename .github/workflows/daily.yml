@@ -1,0 +1,130 @@
+name: Build daily OsmAnd repeater maps
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: meshcore-osmand-daily
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+env:
+  PYTHONPATH: src
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Run unit tests
+        run: python -m unittest discover -v
+
+      - name: Fetch MeshCore data and region polygons
+        run: python -m meshcore_osmand fetch --output-dir build/source
+
+      - name: Validate and create regional OSM files
+        run: >-
+          python -m meshcore_osmand prepare
+          --nodes build/source/nodes.json
+          --europe-poly build/source/europe.poly
+          --germany-poly build/source/germany.poly
+          --output-dir build/osm
+          --manifest build/source-manifest.json
+          --minimum-count 100
+
+      - name: Cache OsmAndMapCreator
+        id: mapcreator-cache
+        uses: actions/cache@v4
+        with:
+          path: tools/OsmAndMapCreator
+          key: osmand-mapcreator-b8cf9fa25357b8d0
+
+      - name: Install verified OsmAndMapCreator
+        if: steps.mapcreator-cache.outputs.cache-hit != 'true'
+        run: ./scripts/install-mapcreator.sh tools/OsmAndMapCreator
+
+      - name: Build regional OBF files
+        run: ./scripts/build-obf.sh tools/OsmAndMapCreator build/osm build/obf
+
+      - name: Package maps and OsmAnd plugin
+        run: >-
+          python -m meshcore_osmand package
+          --obf-dir build/obf
+          --output-dir dist
+          --repository "$GITHUB_REPOSITORY"
+          --source-manifest build/source-manifest.json
+
+      - name: Verify release checksums and plugin structure
+        run: |
+          cd dist
+          sha256sum --check --strict SHA256SUMS
+          unzip -t meshcore-repeaters.osf
+          for archive in meshcore-repeaters-*.obf.zip; do unzip -t "$archive"; done
+
+      - name: Upload private build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: meshcore-osmand-${{ github.run_id }}
+          path: |
+            dist/*.obf.zip
+            dist/*.osf
+            dist/manifest.json
+            dist/SHA256SUMS
+          retention-days: 7
+
+      - name: Create daily release if needed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release view daily
+          || gh release create daily
+          --title "Current MeshCore OsmAnd maps"
+          --notes "Automatically replaced after a validated daily build."
+
+      - name: Publish current release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release upload daily --clobber
+          dist/meshcore-repeaters-world.obf.zip
+          dist/meshcore-repeaters-europe.obf.zip
+          dist/meshcore-repeaters-germany.obf.zip
+          dist/meshcore-repeaters.osf
+          dist/manifest.json
+          dist/SHA256SUMS
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/site
+
+  deploy-pages:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
